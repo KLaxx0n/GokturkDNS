@@ -9,6 +9,7 @@ Tek tıkla güvenli veya reklam engelleyici DNS sunucularına geçiş yapabilir,
 ## Özellikler
 
 - **Tek Tıkla Bağlan / Kes:** Aktif ağ bağdaştırıcısını otomatik algılar; bağlantıyı kestiğinizde önceki DNS ayarınızı (veya DHCP otomatiğini) geri yükler.
+- **Discord ve Roblox Erişimi:** Bağlıyken bu sitelerin ilk TLS paketini bölerek site adına bakan engeli aşar. Uygulama açık kalmalıdır; pencereyi kapatınca bildirim alanında çalışmaya devam eder.
 - **DNS over HTTPS (DoH) Desteği:** Windows'un desteklediği sistemlerde DNS sorgularını şifreler.
 - **Hazır DNS Sunucuları:**
   - **Cloudflare** (`1.1.1.1`, `1.0.0.1`) — Filtresiz
@@ -53,7 +54,10 @@ cd GokturkDNS
 
 | Dosya | Açıklama |
 | :--- | :--- |
-| `GöktürkDNS.cmd` | Uygulamayı gizli PowerShell penceresiyle başlatan çalıştırıcı |
+| `GöktürkDNS.cmd` | `GöktürkDNS.exe`'yi başlatır, yoksa önce derler |
+| `Derle.ps1` | `GöktürkDNS.exe`'yi Windows'un kendi C# derleyicisiyle üretir |
+| `Uygulama.cs` | Exe girişi, Windows vekil ayarı ve çökme koruması |
+| `Motor.cs` | Engel aşma motoru ve gecikme ölçümleri |
 | `DnsTusu.ps1` | Ana uygulama akışı, arayüz olayları ve canlı gecikme ölçümleri |
 | `DnsCore.ps1` | DNS okuma/değiştirme, DoH yapılandırması ve yedekleme mantığı |
 | `Arayuz.xaml` | WPF arayüz tasarımı |
@@ -64,4 +68,4 @@ cd GokturkDNS
 ## Bilgilendirme
 
 - **DoH bir VPN değildir:** Yalnızca DNS sorgularını şifreler; IP adresinizi gizlemez ve diğer ağ trafiğinizi şifrelemez.
-- **Kayıt Defteri:** Uygulama, önceki DNS ayarınızı geri yükleyebilmek ve tercihlerinizi saklamak için yalnızca `HKLM:\SOFTWARE\DnsTusu` anahtarını kullanır. Ayarlardaki **Sıfırla** butonu ile bu yedeği temizleyip DNS'i otomatiğe döndürebilirsiniz.
+- **Kayıt Defteri:** Uygulama, önceki DNS ayarınızı geri yükleyebilmek ve tercihlerinizi saklamak için `HKLM:\SOFTWARE\DnsTusu` anahtarını kullanır. Engel aşma açıkken Windows vekil ayarını geçici olarak `127.0.0.1`'e çevirir ve Roblox adreslerini yerel motora yönlendiren bir DNS kuralı (NRPT, `GokturkDNS` etiketli) ekler; kapanınca ikisini de geri alır. Ayarlardaki **Sıfırla** butonu ile bu yedeği temizleyip DNS'i otomatiğe döndürebilirsiniz.

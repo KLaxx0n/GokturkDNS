@@ -4,69 +4,12 @@
 )
 $ErrorActionPreference = 'Stop'
 $AppName = 'GöktürkDNS'
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 
-# DNS değiştirmek yönetici izni ister
-$me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-if (-not $Screenshot -and -not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    try {
-        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList `
-            "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
-    } catch {
-        [void][Windows.MessageBox]::Show('DNS değiştirmek için yönetici izni gerekiyor.', $AppName)
-    }
-    exit
-}
-
-. "$PSScriptRoot\DnsCore.ps1"
-
-# Ölçümler arka planda çalışır ki pencere donmasın. Hata / zaman aşımı = -1
-Add-Type -TypeDefinition @'
-using System; using System.Diagnostics; using System.Net; using System.Net.Sockets; using System.Threading.Tasks;
-public static class Probe {
-    static readonly byte[] Query = { 0x12,0x34, 1,0, 0,1, 0,0, 0,0, 0,0, 7,101,120,97,109,112,108,101, 3,99,111,109, 0, 0,1, 0,1 };
-    static readonly object Gate = new object();
-    static double Once(string ip) {
-        try {
-            using (var u = new UdpClient()) {
-                u.Client.ReceiveTimeout = 1500;
-                u.Connect(ip, 53);
-                var sw = Stopwatch.StartNew();
-                u.Send(Query, Query.Length);
-                var ep = new IPEndPoint(IPAddress.Any, 0);
-                u.Receive(ref ep);
-                return sw.Elapsed.TotalMilliseconds;
-            }
-        } catch { return -1.0; }
-    }
-    public static Task<double> Dns(string ip) { return Task.Run(() => Once(ip)); }
-    // Sunucu karşılaştırması: sırayla ölç (birbirini etkilemesin), 3 denemenin en iyisini al
-    public static Task<double> Best(string ip) {
-        return Task.Run(() => {
-            lock (Gate) {
-                double best = -1;
-                for (int i = 0; i < 3; i++) { var v = Once(ip); if (v >= 0 && (best < 0 || v < best)) best = v; }
-                return best;
-            }
-        });
-    }
-    public static Task<double> Ping(string ip) {
-        return Task.Run(() => {
-            try {
-                using (var p = new System.Net.NetworkInformation.Ping()) {
-                    var r = p.Send(ip, 2000);
-                    return r.Status == System.Net.NetworkInformation.IPStatus.Success ? (double)r.RoundtripTime : -1.0;
-                }
-            } catch { return -1.0; }
-        });
-    }
-}
-'@
-
-$xaml = [IO.File]::ReadAllText("$PSScriptRoot\Arayuz.xaml", [Text.Encoding]::UTF8)
-$win = [Windows.Markup.XamlReader]::Parse($xaml)
+# Bu betik GöktürkDNS.exe içinde çalışır: Uygulama.cs, DnsCore.ps1'i önceden yükler ve $AppXaml, $ShowSignal değişkenlerini verir.
+$win = [Windows.Markup.XamlReader]::Parse($AppXaml)
 $ui = @{}
-[regex]::Matches($xaml, 'x:Name="(\w+)"') | ForEach-Object {
+[regex]::Matches($AppXaml, 'x:Name="(\w+)"') | ForEach-Object {
     $n = $_.Groups[1].Value
     if ($win.FindName($n)) { $ui[$n] = $win.FindName($n) }
 }
@@ -77,6 +20,9 @@ $adapter = $null; $active = $null; $target = $null
 $selected = Get-Server (Get-Pref 'Selected' 'cloudflare')
 if (-not $selected) { $selected = $Servers[0] }
 $useDoh = $DohSupported -and [bool](Get-Pref 'UseDoh' 1)
+$useBypass = [bool](Get-Pref 'Bypass' 1)
+$engine = $null; $sites = @{}; $trayHint = $false; $recheck = $false
+$SiteList = @{ discord = 'discord.com'; roblox = 'www.roblox.com' }
 $samples = New-Object Collections.ArrayList
 $pending = New-Object Collections.ArrayList
 $latText = @{}; $markText = @{}; $rows = @{}
@@ -142,7 +88,44 @@ function Update-State {
         $samples.Clear(); $ui.ValResolve.Text = '—'
         Update-Stats
     }
+    Sync-Bypass
     Update-View
+}
+
+# Engel aşma motoru yalnızca bağlıyken ve ayar açıkken çalışır
+function Sync-Bypass {
+    $want = [bool]$active -and $useBypass
+    if ($want -eq [bool]$engine) { return }
+    if ($want) {
+        $e = New-Object Engine
+        try {
+            $e.Start(48650)
+            if (-not $Screenshot) { [SystemProxy]::Enable($e.Port); $e.StartRedirect(); [Redirect]::Enable() }
+            $script:engine = $e
+        } catch {
+            $err = $_
+            try { [SystemProxy]::Restore(); [Redirect]::Restore() } catch { }
+            $e.Stop()
+            $script:useBypass = $false
+            [void][Windows.MessageBox]::Show($win, "Engel aşma başlatılamadı:`n$($err.Exception.GetBaseException().Message)", $AppName)
+        }
+    } else { Stop-Bypass }
+    Start-SiteCheck
+}
+function Stop-Bypass {
+    if (-not $engine) { return }
+    [SystemProxy]::Restore(); [Redirect]::Restore()
+    $engine.Stop()
+    $script:engine = $null
+}
+function Start-SiteCheck {
+    if (@($pending | Where-Object { $_.Kind -eq 'site' }).Count) { $script:recheck = $true; return }
+    $script:recheck = $false
+    foreach ($k in $SiteList.Keys) {
+        # Roblox vekile uymadığı için onu programın gittiği yoldan (doğrudan) dene
+        $port = $(if ($engine -and ($k -ne 'roblox' -or $Screenshot)) { $engine.Port } else { 0 })
+        [void]$pending.Add(@{ Kind = 'site'; Key = $k; Task = [Engine]::Check($SiteList[$k], $port) })
+    }
 }
 
 function Update-View {
@@ -171,11 +154,19 @@ function Update-View {
     $ui.TgMal.IsChecked = $selected.Malware
     $ui.TgDoh.IsChecked = $useDoh
     $ui.TgDoh.IsEnabled = $DohSupported
+    $ui.TgBypass.IsChecked = $useBypass
+    $ui.StBypass.Text = $(if ($engine) { 'Aktif' } else { 'Kapalı' })
+    $ui.StBypass.Foreground = $(if ($engine) { $Accent } else { $Muted })
+    foreach ($p in @(@('StDiscord', 'discord'), @('StRoblox', 'roblox'))) {
+        $v = $sites[$p[1]]
+        $ui[$p[0]].Text = $(if ($null -eq $v) { 'Bakılıyor' } elseif ($v -gt 0) { 'Açık' } else { 'Engelli' })
+        $ui[$p[0]].Foreground = $(if ($null -eq $v) { $Muted } elseif ($v -gt 0) { $Good } else { $Bad })
+    }
     foreach ($p in @(@('StAds', ($on -and $selected.Ads)), @('StMal', ($on -and $selected.Malware)), @('StDoh', $enc))) {
         $ui[$p[0]].Text = $(if ($p[1]) { 'Aktif' } else { 'Kapalı' })
         $ui[$p[0]].Foreground = $(if ($p[1]) { $Accent } else { $Muted })
     }
-    $what = @($(if ($selected.Ads) { 'reklam engelleme' }), $(if ($selected.Malware) { 'zararlı site koruması' }), $(if ($enc) { 'şifreli DNS' })) | Where-Object { $_ }
+    $what = @($(if ($selected.Ads) { 'reklam engelleme' }), $(if ($selected.Malware) { 'zararlı site koruması' }), $(if ($enc) { 'şifreli DNS' }), $(if ($engine) { 'engel aşma' })) | Where-Object { $_ }
     $ui.SecNow.Text = $(if (-not $on) { 'Şu an hiçbir koruma çalışmıyor, DNS kapalı.' } elseif ($what) { "Şu an aktif: $($what -join ', ')." } else { 'Bağlısın, ama seçili sunucu filtresiz ve DNS şifresiz.' })
 
     foreach ($s in $Servers) {
@@ -242,6 +233,10 @@ function Receive-Results {
                 $t.Text = $(if ($v -lt 0) { 'yanıt yok' } else { '{0:0} ms' -f $v })
                 $t.Foreground = $(if ($v -lt 0) { $Bad } elseif ($v -lt 60) { $Good } else { $Warn })
             }
+        } elseif ($p.Kind -eq 'site') {
+            $sites[$p.Key] = $v
+            Update-View
+            if ($recheck -and -not @($pending | Where-Object { $_.Kind -eq 'site' }).Count) { Start-SiteCheck }
         } elseif ($p.Key -eq $target) {
             if ($p.Kind -eq 'dns') { $ui.ValResolve.Text = $(if ($v -lt 0) { 'yok' } else { '{0:0} ms' -f $v }) }
             else {
@@ -330,7 +325,12 @@ function Show-Chart($Canvas) {
 
 # ---------- Olaylar ----------
 $ui.TitleBar.Add_MouseLeftButtonDown({ if ($_.ButtonState -eq 'Pressed') { $win.DragMove() } })
-$ui.BtnClose.Add_Click({ $win.Close() })
+$ui.BtnClose.Add_Click({
+    # Motor çalışırken kapatmak Discord/Roblox'u keser: simge olarak arkada kal
+    if (-not $engine) { $win.Close(); return }
+    $win.Hide()
+    if (-not $trayHint) { $script:trayHint = $true; $tray.ShowBalloonTip(4000, $AppName, 'Arkada çalışıyor. Tamamen kapatmak için simgeye sağ tıklayıp Çıkış seç.', 'Info') }
+})
 $ui.BtnMin.Add_Click({ $win.WindowState = 'Minimized' })
 $ui.BtnMax.Add_Click({
     $win.MaxHeight = [Windows.SystemParameters]::WorkArea.Height
@@ -348,6 +348,11 @@ $ui.TgMal.Add_Click({ Select-Server $(if ($ui.TgMal.IsChecked) { 'cf-security' }
 $ui.TgDoh.Add_Click({
     $script:useDoh = [bool]$ui.TgDoh.IsChecked
     if ($active) { Connect-Selected } else { Set-Pref 'UseDoh' ([int]$useDoh); Update-View }
+})
+$ui.TgBypass.Add_Click({
+    $script:useBypass = [bool]$ui.TgBypass.IsChecked
+    Set-Pref 'Bypass' ([int]$useBypass)
+    Sync-Bypass; Update-View
 })
 $ui.TgAuto.IsChecked = [bool](Get-Pref 'AutoConnect' 0)
 $ui.TgAuto.Add_Click({ Set-Pref 'AutoConnect' ([int][bool]$ui.TgAuto.IsChecked) })
@@ -371,6 +376,22 @@ $ui.Search.Add_TextChanged({
 })
 $win.Add_SizeChanged({ Show-Chart $ui.Chart; Show-Chart $ui.Chart2 })
 
+# ---------- Bildirim alanı simgesi ----------
+function Show-Window {
+    $win.Show()
+    if ($win.WindowState -eq 'Minimized') { $win.WindowState = 'Normal' }
+    [void]$win.Activate()
+}
+$tray = New-Object Windows.Forms.NotifyIcon
+$tray.Icon = [Drawing.Icon]::ExtractAssociatedIcon([Engine].Assembly.Location)
+$tray.Text = $AppName
+$menu = New-Object Windows.Forms.ContextMenu
+[void]$menu.MenuItems.Add('Aç', [EventHandler] { Show-Window })
+[void]$menu.MenuItems.Add('Çıkış', [EventHandler] { $win.Close() })
+$tray.ContextMenu = $menu
+$tray.Add_DoubleClick({ Show-Window })
+$tray.Visible = -not $Screenshot
+
 if ($Screenshot) { $win.IsHitTestVisible = $false; $win.ShowActivated = $false }
 $tick = 0
 $timer = New-Object Windows.Threading.DispatcherTimer
@@ -379,6 +400,8 @@ $timer.Add_Tick({
     Receive-Results
     if ($tick % 8 -eq 0) { Start-Sample }                        # 2 sn'de bir ölçüm
     if ($tick % 60 -eq 59) { Update-State }                      # 15 sn'de bir ağ değişti mi bak
+    if ($tick % 240 -eq 239) { Start-SiteCheck }                 # dakikada bir Discord/Roblox denetimi
+    if ($ShowSignal -and $ShowSignal.WaitOne(0)) { Show-Window }  # exe ikinci kez açıldı
     $script:tick++
     if ($Screenshot -and $tick -eq 48) {
         $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$win.ActualWidth), ([int]$win.ActualHeight), 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
@@ -393,8 +416,19 @@ $win.Add_ContentRendered({
     Show-Page $Page
     Update-State
     Start-ServerTest
+    Start-SiteCheck
     $timer.Start()
     if (-not $Screenshot -and $ui.TgAuto.IsChecked -and $adapter -and -not $active) { Connect-Selected }
 })
-$win.Add_Closed({ $timer.Stop() })
-[void]$win.ShowDialog()
+$win.Add_Closed({
+    $timer.Stop()
+    Stop-Bypass
+    $tray.Visible = $false; $tray.Dispose()
+    $win.Dispatcher.InvokeShutdown()
+})
+$win.Dispatcher.Add_UnhandledException({
+    $_.Handled = $true
+    [void][Windows.MessageBox]::Show("Beklenmeyen hata:`n$($_.Exception.GetBaseException().Message)", $AppName)
+})
+$win.Show()                                  # ShowDialog olmaz: Hide() onu bitirir
+[Windows.Threading.Dispatcher]::Run()

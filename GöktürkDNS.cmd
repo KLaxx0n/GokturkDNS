@@ -1,2 +1,3 @@
 @echo off
-start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0DnsTusu.ps1"
+if not exist "%~dpn0.exe" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Derle.ps1"
+start "" "%~dpn0.exe"

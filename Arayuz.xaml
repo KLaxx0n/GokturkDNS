@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="GöktürkDNS" Width="1120" Height="640" WindowStartupLocation="CenterScreen"
+        Title="GöktürkDNS" Width="1120" Height="720" WindowStartupLocation="CenterScreen"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanMinimize"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="#E8EEF5"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -269,11 +269,14 @@
                 </Border>
                 <Border Grid.Row="2" Style="{StaticResource Card}">
                   <StackPanel>
-                    <TextBlock Style="{StaticResource H}" Text="Koruma Durumu" Margin="0,0,0,8"/>
+                    <TextBlock Style="{StaticResource H}" Text="Koruma ve Erişim" Margin="0,0,0,8"/>
                     <UniformGrid Columns="3">
                       <StackPanel><TextBlock Style="{StaticResource Small}" Text="Reklam"/><TextBlock x:Name="StAds" Style="{StaticResource Val}"/></StackPanel>
                       <StackPanel><TextBlock Style="{StaticResource Small}" Text="Zararlı site"/><TextBlock x:Name="StMal" Style="{StaticResource Val}"/></StackPanel>
                       <StackPanel><TextBlock Style="{StaticResource Small}" Text="Şifreli DNS"/><TextBlock x:Name="StDoh" Style="{StaticResource Val}"/></StackPanel>
+                      <StackPanel Margin="0,10,0,0"><TextBlock Style="{StaticResource Small}" Text="Engel aşma"/><TextBlock x:Name="StBypass" Style="{StaticResource Val}"/></StackPanel>
+                      <StackPanel Margin="0,10,0,0"><TextBlock Style="{StaticResource Small}" Text="Discord"/><TextBlock x:Name="StDiscord" Style="{StaticResource Val}"/></StackPanel>
+                      <StackPanel Margin="0,10,0,0"><TextBlock Style="{StaticResource Small}" Text="Roblox"/><TextBlock x:Name="StRoblox" Style="{StaticResource Val}"/></StackPanel>
                     </UniformGrid>
                   </StackPanel>
                 </Border>
@@ -283,6 +286,11 @@
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Top">
                     <TextBlock Style="{StaticResource Small}" Text="HIZLI AYARLAR" Margin="0,0,0,6"/>
+                    <DockPanel Margin="0,6">
+                      <CheckBox x:Name="TgBypass" DockPanel.Dock="Right" Style="{StaticResource Toggle}" AutomationProperties.Name="Engel aşma"/>
+                      <TextBlock Style="{StaticResource Icon}" Text="&#xE785;" Foreground="{StaticResource Accent}" Width="28"/>
+                      <StackPanel><TextBlock Text="Discord ve Roblox'u Aç"/><TextBlock Style="{StaticResource Small}" Text="Bağlıyken engeli aşar"/></StackPanel>
+                    </DockPanel>
                     <DockPanel Margin="0,6">
                       <CheckBox x:Name="TgAds" DockPanel.Dock="Right" Style="{StaticResource Toggle}" AutomationProperties.Name="Reklam engelleme"/>
                       <TextBlock Style="{StaticResource Icon}" Text="&#xF140;" Foreground="#FF7B7B" Width="28"/>
@@ -344,6 +352,8 @@
                 <TextBlock Style="{StaticResource Small}" Margin="0,2,0,14" Text="Bilinen virüs ve oltalama sitelerini DNS sunucusu engeller. Antivirüsün yerine geçmez."/>
                 <TextBlock Text="DNS over HTTPS (DoH)" FontWeight="SemiBold"/>
                 <TextBlock Style="{StaticResource Small}" Margin="0,2,0,14" Text="Yalnızca DNS sorgularını şifreler. VPN değildir: IP adresini gizlemez, diğer trafiğini şifrelemez."/>
+                <TextBlock Text="Engel aşma" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource Small}" Margin="0,2,0,14" Text="Discord ve Roblox bağlantılarının ilk paketini böler. Trafiğin başka bir sunucudan geçmez, içeriği okunmaz. Çalışması için uygulama açık kalmalı (kapatınca saatin yanındaki simgede bekler)."/>
               </StackPanel>
             </Border>
 
